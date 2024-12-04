@@ -7,24 +7,16 @@ When implementing this generator, you can build on this [article](https://progra
 
 ![2024-12-03_13-12-28](https://github.com/user-attachments/assets/d61a0fc5-c10e-42cd-b4be-d6597608d52a)
 
-`//Copyright (C)2014-2021 Gowin Semiconductor Corporation.`
+    //Copyright (C)2014-2021 Gowin Semiconductor Corporation.
+    //All rights reserved.
+    //File Title: Physical Constraints file
+    //GOWIN Version: 1.9.8.01
+    //Part Number: GW1NSR-LV4CQN48PC6/I5
+    //Device: GW1NSR-4C
+    //Created Time: Tue 02 21 14:47:43 2023
 
-`//All rights reserved. `
-
-`//File Title: Physical Constraints file`
-
-`//GOWIN Version: 1.9.8.01`
-
-`//Part Number: GW1NSR-LV4CQN48PC6/I5`
-
-`//Device: GW1NSR-4C`
-
-`//Created Time: Tue 02 21 14:47:43 2023`
-
-
-`IO_LOC "clk" 45; // это выход кварца 27 МГц`
-
-`IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=UP;`
+    IO_LOC "clk" 45; // это выход кварца 27 МГц
+    IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=UP;
 
 To create a ROM memory, you need to open the tools -> IP Core Generator menu or click the icon on the toolbar. Next, open Memory -> Block Memory -> pROM.
 
@@ -33,4 +25,60 @@ To create a ROM memory, you need to open the tools -> IP Core Generator menu or 
 Double-clicking on pROM opens a dialog box. The necessary parameters are specified in the window. The example uses 4096 12-bit samples (the DAC904 DAC is 14-bit and it is better to use 14-bit samples for it. - Editor's note.). 
 
 ![f2053f4190b5db692dd894b5151aa504](https://github.com/user-attachments/assets/c7c5c735-ed31-4302-ba49-26b1b4e6a246)
+
+## The procedure for generating a sinusoidal signal in matlab
+
+It is worth focusing on the Memory Initialization File separately. There are many ways to generate a .mi file. It is described in detail in Chapter 7 of [UG285E](https://cdn.gowinsemi.com.cn/UG285E.pdf). Here it is suggested to follow the path of generating a file in matlab, and then bring it to the required form using a python script.
+
+In matlab, you need to open a script containing the code:
+
+    clear
+    clc
+    n = 0:4095;
+    yn = sin(2*pi/4096*n);
+    yn = round((yn+1)*2047); 
+    plot(n,yn);
+    fid = fopen('C:\work\rom_test_3.coe','wt');
+    fprintf(fid,'#File_format=Hex,\n#Address_depth=4096,\n#Data_width=12,');
+    for i = 1 : 4096
+        if mod(i-1,1) == 0
+            fprintf(fid,'\n');
+        end
+        fprintf(fid,'%03X,',yn(i));
+    end
+
+When you run this script, a graph will be built and a .coe coefficient file will appear in the specified directory.
+
+![2024-12-02_11-54-21](https://github.com/user-attachments/assets/cd351e09-9d51-4850-baff-487909a076bb)
+
+To use the coefficient file as a Memory Initialization File for pROM GOWIN, you need to get rid of the commas at the end of each line. To do this, you can use a python script:
+
+    import os
+    import sys
+
+    res = ''
+
+    if len(sys.argv)<2 :
+	print("Not enough arguments, need file with data name param")
+    filename = sys.argv[1]
+    print(filename)
+
+    def read_txt_file(filename):
+        output = ""  # инициализация
+        with open(filename, 'r') as f:
+            for line in f:
+                output = output + line.replace(',\n', '\n') # strip() # rstrip(",\n")
+        f.close()
+    return output
+    
+    def write_txt_file(input):
+        with open('1.mi', 'w') as file:
+            file.write(input)  # перезапись файла
+    
+    res = read_txt_file(filename)
+    write_txt_file(res)
+
+If the python script is in the same directory as the coefficient file generated in matlab and write on the command line `C:\Users\s.novikov\Documents\work\271124 >python3 probe1.py rom_test_3.coe` , then the file 1.mi will appear in the working directory. You only need to manually delete the comma at the very end of the file:
+
+![2024-12-02_12-01-08](https://github.com/user-attachments/assets/79329c57-9a8b-4633-b433-dcace6cb36fc)
 
