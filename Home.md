@@ -321,3 +321,92 @@ It turns out that by changing the FWORD value, you can control the frequency. Th
 
 ## A shortwave radio transmitter based on the described sine generator.
 
+To control the frequency, you can use the ESP32-S3 microcontroller on a T-FPGA board. You can use [this source code](https://github.com/stefanolande/RTTY-AD9850/tree/master) to create a transmitter. In this project, the frequency of the hardware DDS signal generator is changed. To make a transmitter based on the generator described in this article, it is necessary to read the FWORD value and transmit it to the FPGA. There are examples in the T-FPGA repository for ESP32-S3 and FPGA in which the flashing of an LED connected to an FPGA is controlled from a microcontroller. An 8-bit value is transmitted from the ESP32 to the FPGA via SPI, depending on which LED is either turned on or off.
+
+In the case of controlling the frequency of the generator from this article, it is necessary to transmit a 32-bit value. Therefore, it is proposed to split the 32-bit value calculated on ESP32-S3 into 4 parts of 8 bits, transfer them via SPI to the FPGA, and then collect and send to dds_addr_inst. 
+
+By analogy with the [source code](https://github.com/stefanolande/RTTY-AD9850/tree/master), the `send_frequency(uint32_t &freq)` function was created:
+
+    void send_frequency(uint32_t &freq){
+        uint32_t fword;
+        uint64_t tmp;
+        tmp = (uint64_t)freq*(uint64_t)4294967296;
+        fword = tmp / (uint32_t)27000000;
+
+        uint8_t buff[4];
+
+        buff[0] = fword       & 0xff;
+        buff[1] = fword >>  8 & 0xff;
+        buff[2] = fword >> 16 & 0xff;
+        buff[3] = fword >> 24 & 0xff; // старший
+
+        fpga_spi_blink(true);
+
+        for(uint8_t i=0;i<4;++i){
+            digitalWrite(PIN_FPGA_CS, 0);
+            SPI.beginTransaction(SPISettings(1000000, SPI_MSBFIRST, SPI_MODE3));
+            uint8_t fpga_output = SPI.transfer(buff[i]);
+            SPI.endTransaction();
+            digitalWrite(PIN_FPGA_CS, 1);
+        }
+    }
+
+On line 14, the value 0x01 is passed to synchronize the parcel. Then a small state machine can be used to receive the parcel on the FPGA side:
+
+    always@(posedge clk)begin
+        if(ready_fword == 1'b1)  // если приняли все 4 части
+            fword_valid = fword; // переписываем в регистр конечный результат
+    end
+
+    reg [3:0] state_reg;
+    always@(posedge rxd_flag or negedge rst)begin
+        if(!rst)
+            led<=1'b0;
+        else if(rxd_out==8'h01) // значение 0x01 для синхронизации посылки
+            begin
+                ready_fword <= 1'b0;
+                state_reg <= 0;
+                fword <= 0;
+            end
+        else
+            begin
+                case(state_reg)
+                    4'd0: begin
+                        fword <= fword + rxd_out;
+                        state_reg <= 1;
+                    end
+
+                    4'd1: begin
+                        fword <= fword + (rxd_out << 8);
+                        state_reg <= 2;
+                    end
+
+                    4'd2: begin
+                        fword <= fword + (rxd_out << 16);
+                        state_reg <= 3;
+                    end
+
+                    4'd3: begin
+                        fword <= fword + (rxd_out << 24);
+                        state_reg <= 0;
+                        ready_fword <= 1'b1;
+                    end
+
+                    default: begin
+                        fword <= 0;
+                        state_reg <= 0;
+                        ready_fword <= 1'b0;
+                    end
+                endcase
+            end
+    end
+
+The entire source code of the project is available on [GitHub](https://github.com/NSV47/T-FPGA-transmitter/tree/master). When programming the ESP 32, there is sometimes a need to re-program the FPGA. Now, if you connect a 50-ohm antenna (antennas for HF reach 160 meters in size. Even an ordinary telescopic antenna, which can not even be extended, is suitable for the experiment on the table. - Author's note) to the high-frequency DAC connector and put a radio receiver on the table next to the transmitter, then a [specific RTTY sound](https://disk.yandex.ru/showcaptcha?cc=1&mt=DBB8A959E5AF1D96FCEADB518A4943D1290A82747EB8A6A236BA671E6920B677F6BAE3D3D8ADDDCED09161E34D2DA70CF9F971711A15443F76E3027635900F74A73746BCF011E7B3A5ED2854E24A5187170A54B343C472A8FB8B6F0E0AB0E99C7E24A29F44B0499357CF16C76873C7442CC0343D138905322CD5794DE0466A771B567620A21CD96BE878159288C2137DE8364B17E1D200A16BCD2D864859CA6155C2F6F94DCA4848C4C35F5697E7C7A27FCF656C7B5656B4F6F4F26845A9227F5621B0AB074571F2FE77355D124CB1A7B17AC8FDDAE81E02A4200793B6&retpath=aHR0cHM6Ly9kaXNrLnlhbmRleC5ydS9kL2JMNUFDQy1vWThibThnPw%2C%2C_885df95be7fe2901d4f67463c3d4e2ee&t=2/1733233170/6719f95cc07cd4905a4f416efb57609b&u=5634844655808999094&s=3de20a72adc1114befbdb836717fdd43) will be heard in the speaker. To decode RTTY, you can use the MultiPSK program:
+
+![4e129448252e6d710cf9188335dd1a25](https://github.com/user-attachments/assets/e443218d-5171-4d09-9988-7c4e91cbe17e)
+
+That's all. Such a sine generator was used on the Xilinx FPGA to debug the software, which was responsible for transmitting the received test signal to the computer by a radio frequency chip. To understand that the chip is configured correctly and works correctly for reception, it was necessary to visualize the signal that it received. And to do this, it had to be transferred to a computer. And when it was unclear what exactly was not working - the receiving chip or the data transmission channel, the sine generator helped a lot, because it was used as a known working signal source. The sine generator was also very useful when debugging the data transfer channel from the Xilinx FPGA via a USB-to-FIFO chip to a computer. Having a known working signal generator, it is possible to state with high probability whether the data transmission channel is working or not. This time, the generator helped with the transmission of information in the HF band. I would like to add that in this way it is easily possible to implement the transmission of Morse code, FT8 and many other types of signals and modulations. Moreover, having an amateur radio call sign, a high-quality antenna, an amplifier and a filter that removes parasitic (second, third, etc.) harmonics and a mirror channel, you can transmit your signal over very significant distances, mainly at night, but that's another story.
+
+Thank you.
+
+S. N.
