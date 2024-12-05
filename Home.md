@@ -82,3 +82,86 @@ If the python script is in the same directory as the coefficient file generated 
 
 ![2024-12-02_12-01-08](https://github.com/user-attachments/assets/79329c57-9a8b-4633-b433-dcace6cb36fc)
 
+The file is now ready to be used as a Memory Initialization File in the IP Customization pROM ide GOWIN FPGA Designer dialog box. GOWIN FPGA Designer will suggest adding the generated files to the current project. It remains only to agree:
+
+![2024-12-02_12-17-01](https://github.com/user-attachments/assets/32947279-87ad-4710-931d-97ba4d525c6d)
+
+Let's go back to the sine generator. Let's create another IP:
+
+    module dds_addr (clk, rst_n, addr_out, strobe, FWORD);
+        input clk, rst_n;          // Resetting the system clock
+        output [11: 0] addr_out;    // The output address corresponding to the data in the ROM
+        output strobe;
+        parameter N = 32;
+        parameter PWORD = 2048;     // Phase control word (x/360) * 256
+        input [31:0] FWORD;
+    //    parameter FWORD = 159072862;  // слово управления частотой F_out = B * (F_clk / 2 ** 32), fword = B 5KHZ // 858994
+        reg [N-1: 0] addr;         // 32-bit battery
+    
+        reg strobe_r;
+        always @ (posedge clk or negedge rst_n)
+        begin
+            if (!rst_n)
+            begin
+                addr <= 0;  
+            end
+        else
+        begin
+            //Each word size outputs an address, if the word control frequency is 2, then the output of the address counter is 0, 2, 4...
+            addr <= addr + FWORD;
+            if (addr[N-1:N-12] + PWORD == 12'hc00) begin
+                strobe_r <= 1'b1;
+            end
+            else begin
+                strobe_r <= 1'b0;
+            end
+        end     
+        end 
+        //Assign the top eight bits of the battery address to the output address (ROM address
+        assign addr_out = addr[N-1:N-12] + PWORD;
+
+        assign strobe = strobe_r;
+    endmodule
+
+This code differs from the original code from the [article](https://programmersought.com/article/97073878178/) (the link works every other time. It doesn't open from a work computer, but it opens from a home computer. - Ed.) by replacing the FWORD parameter with the FORD 32-bit input signal. This is done in order to change the frequency in the shortwave transmitter project. Now these two IP addresses can be included in the module to generate a sinusoidal signal:
+
+    module top(
+        input          clk,
+        input		   rst,
+        output [11: 0] sin,
+        output clk_o        // это выход для сигнала тактирования ЦАП
+    );
+
+    reg [31:0] fword;
+    wire [11: 0] addr_out; // 12-битный адрес, соответствующий данным в ПЗУ
+    wire [11: 0] sin_out;
+
+    // --------------Phase-based  module------------------------   
+    dds_addr dds_addr_inst (
+        .clk(clk),           // input wire clk
+        .rst_n(1'b1),        // input wire rst_n
+        .addr_out(addr_out), // output wire [7 : 0] addr_out
+        .strobe(),
+        .FWORD(397682157)
+    );  
+    //----------------------------------------------------------
+
+    // Waveform Data Module       
+    Gowin_pROM rom_inst (
+        .dout(sin),   //output [11:0] dout
+        .clk(clk),    //input clk
+        .oce(),       //input oce
+        .ce(1'b1),    //input ce
+        .reset(1'b0), //input reset
+        .ad(addr_out) //input [11:0] ad
+    );
+
+    // assign clk_o = clk; это необходимо раскомментировать при подключении ЦАП к T-FPGA
+
+    endmodule
+
+To look at the generated signal, you can use the Gowin Analyzer Oscilloscope. It is a built-in ide tool for recording samples and viewing waveforms of signals like Altera's SignalTap or Xilinx's ChipScope. You can read more about using this tool on [Marsohod](https://marsohod.org/projects/marsohod3gw-prj/442-gowinao). If you follow all the steps that are written in the article about [Using Gowin Analyzer Oscilloscope in an FPGA project](https://marsohod.org/projects/marsohod3gw-prj/442-gowinao) and open it in Gtkwave as in this [article](https://marsohod.org/projects/marsohod3gw-prj/447-cordic-nco), you will get this image:
+
+![2024-12-02_18-08-23](https://github.com/user-attachments/assets/2e97707e-2fbf-42aa-ae4c-00a10f0f1318)
+
+The image shows a signal with a frequency of 2500 Hz. If you use the formula in the comment on line 8 in the dds_addr module (F_out = B * (F_clk/2**32)) and substitute the value WORD = 397682157, it turns out that F_out = 2500000 Hz. The higher the frequency value of the output signal, the uglier the signal image will look. Because the clocking frequency is only 27 MHz. This will be clearly visible if you increase the frequency and look at the signal. 
