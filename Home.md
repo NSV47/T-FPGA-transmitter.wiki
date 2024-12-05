@@ -7,6 +7,7 @@ When implementing this generator, you can build on this [article](https://progra
 
 ![2024-12-03_13-12-28](https://github.com/user-attachments/assets/d61a0fc5-c10e-42cd-b4be-d6597608d52a)
 
+
     //Copyright (C)2014-2021 Gowin Semiconductor Corporation.
     //All rights reserved.
     //File Title: Physical Constraints file
@@ -165,3 +166,158 @@ To look at the generated signal, you can use the Gowin Analyzer Oscilloscope. It
 ![2024-12-02_18-08-23](https://github.com/user-attachments/assets/2e97707e-2fbf-42aa-ae4c-00a10f0f1318)
 
 The image shows a signal with a frequency of 2500 Hz. If you use the formula in the comment on line 8 in the dds_addr module (F_out = B * (F_clk/2**32)) and substitute the value WORD = 397682157, it turns out that F_out = 2500000 Hz. The higher the frequency value of the output signal, the uglier the signal image will look. Because the clocking frequency is only 27 MHz. This will be clearly visible if you increase the frequency and look at the signal. 
+
+## An intermediate experiment. Signal generation on the DAC
+
+For subsequent experiments, a DAC904-based DAC was connected. To add it to the project, you only need an output for the DAC clock signal and uncomment the assign for this output, which is equivalent to the input clock signal. (The DAC is 14-bit, and the signal is generated 12-bit, the lower bits are connected. - Author's note). You will need to make the necessary assignments in the constraints file, for example:
+
+    //Copyright (C)2014-2021 Gowin Semiconductor Corporation.
+    //All rights reserved. 
+    //File Title: Physical Constraints file
+    //GOWIN Version: 1.9.8.01
+    //Part Number: GW1NSR-LV4CQN48PC6/I5
+    //Device: GW1NSR-4C
+    //Created Time: Tue 02 21 14:47:43 2023
+
+    IO_LOC "clk" 45;
+    IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+    IO_LOC "clk_o" 29; // 23
+    IO_PORT "clk_o" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+    IO_LOC "sin[0]" 20;
+    IO_PORT "sin[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[1]" 21;
+    IO_PORT "sin[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[2]" 18;
+    IO_PORT "sin[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[3]" 19;
+    IO_PORT "sin[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[4]" 16;
+    IO_PORT "sin[4]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[5]" 17;
+    IO_PORT "sin[5]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[6]" 13;
+    IO_PORT "sin[6]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[7]" 14;
+    IO_PORT "sin[7]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[8]" 34;
+    IO_PORT "sin[8]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[9]" 35;
+    IO_PORT "sin[9]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[10]" 31;
+    IO_PORT "sin[10]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+    IO_LOC "sin[11]" 32;
+    IO_PORT "sin[11]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+In the experiments, a [debugging board](https://aliexpress.ru/item/1005005530113623.html?spm=a2g2w.orderdetail.0.0.f51a4aa6T5qngu&sku_id=12000033430156346) was used as a DAC. It was powered by T-FPGA (the cover photo shows two purple wires that are connected to a 3.3V T-FPGA comb. - Author's note). 
+
+![5b33f90b9598fe8b9395ca6f95a785b7](https://github.com/user-attachments/assets/f40e05e6-4553-417b-9fec-f177d1c05d51)
+
+This DAC on the debugging board allows the connection of power and 3.3 V logic. To change the voltage on the I/O pins of the FPGA, you can use the LiLyGO [example](https://github.com/Xinyuan-LilyGO/T-FPGA/blob/main/example/ESP32-S3/turn_on_power/Factory.ino). When cloning the repository for automatic configuration of PlatformIO, you need to change the version of the library "arduino-esp32" to 2.0.6, otherwise the project was not configured automatically. `platform_packages = framework-arduinoespressif32@https://github.com/espressif/arduino-esp32.git#2.0.6`
+
+To use the voltage on the 3.3 V FPGA I/O, it is necessary to change the parameters that are passed to the setALDO3Voltage() and setALDO4Voltage() methods to 3300:
+
+    #include "Arduino.h"
+    #include "Wire.h"
+    #include "XPowersLib.h" //https://github.com/lewisxhe/XPowersLib
+    #include "pins_config.h"
+
+    XPowersAXP2101 PMU;
+
+    void led_task(void *param);
+
+    void setup()
+    {
+        Serial.begin(115200);
+        Serial.println("Hello T-FPGA-CORE");
+        xTaskCreatePinnedToCore(led_task, "led_task", 1024, NULL, 1, NULL, 1);
+
+        bool result = PMU.begin(Wire, AXP2101_SLAVE_ADDRESS, PIN_IIC_SDA, PIN_IIC_SCL);
+
+        if (result == false) {
+            Serial.println("PMU is not online...");
+            while (1)
+                delay(50);
+        }
+
+        PMU.setDC4Voltage(1200);   // Here is the FPGA core voltage. Careful review of the manual is required before modification.
+        PMU.setALDO1Voltage(3300); // BANK0 area voltage
+        PMU.setALDO2Voltage(3300); // BANK1 area voltage
+        PMU.setALDO3Voltage(3300); // BANK2 area voltage
+        PMU.setALDO4Voltage(3300); // BANK3 area voltage
+
+        PMU.enableALDO1();
+        PMU.enableALDO2();
+        PMU.enableALDO3();
+        PMU.enableALDO4();
+    }
+
+    void loop()
+    {
+        PMU.setChargingLedMode(XPOWERS_CHG_LED_ON);
+        delay(20);
+        PMU.setChargingLedMode(XPOWERS_CHG_LED_OFF);
+        delay(random(300, 980));
+    }
+
+    void led_task(void *param)
+    {
+        pinMode(PIN_LED, OUTPUT);
+        while (true) {
+            digitalWrite(PIN_LED, 1);
+            delay(20);
+            digitalWrite(PIN_LED, 0);
+            delay(random(300, 980));
+        }
+    }
+
+With this source code, you need to program the ESP32-S3 before connecting the DAC.
+
+The high-frequency output of the DAC used is 50 ohms, so you will not be able to view it with a conventional oscilloscope probe. With the help of a special probe, you can see such a signal at the output:
+
+![0a0733aede8796dc4a2f01799aa00941](https://github.com/user-attachments/assets/ce8cfaa8-62e3-45fd-a281-d709352a174f)
+
+The image shows the signal at the high-frequency output of the DAC. FWORD = 397682157. To change the frequency, a different value must be passed to the dds_addr_inst module (connected in the top module. - Author's note). For example, a frequency of 5 MHz is required at the output. From the formula F_out = B * (F_clk/2**32), it is necessary to deduce the unknown B = F_out * (2**32/F_clk). 5000000 * 4294967296 / 27000000 = 795364314. We will specify this value in the connected instance: 
+
+    // ... this is a piece of code from the top module
+    // --------------Phase-based  module------------------------   
+    dds_addr dds_addr_inst (
+        .clk(clk),           // input wire clk
+        .rst_n(1'b1),        // input wire rst_n
+        .addr_out(addr_out), // output wire [7 : 0] addr_out
+        .strobe(),
+        .FWORD(795364314)
+    );  
+    //----------------------------------------------------------
+    // ...
+
+And we will get this signal:
+
+![92849d15e4ec319dd1ec6f20ca696f35](https://github.com/user-attachments/assets/ea869a8d-5846-4b31-8a68-a799600a4407)
+
+The signal at the high-frequency output of the DAC. FWORD = 795364314. The signal is no longer so "beautiful", but its frequency is 5 MHz. Further increasing the frequency makes the image even more unattractive:
+
+![1f4faa38da6508bdf25ba21423df2cc3](https://github.com/user-attachments/assets/16c4309f-63f3-4bbe-ba90-e4ad928ec575)
+
+The signal at the high-frequency output of the DAC. FWORD = 1590728628. And reducing the frequency again leads to beautiful pictures:
+
+![78803b441cbd98d4db3f78b0534bba43](https://github.com/user-attachments/assets/959fd0a7-7e75-4e72-8152-042eb19f905d)
+
+The signal at the high-frequency output of the DAC. FWORD = 198841078
+
+It turns out that by changing the FWORD value, you can control the frequency. The signal is clearly audible in the [receiver](https://marsohod.org/projects/marsohod2/331-sdr-radio), which stands next to the table, despite the poor signal images on the oscilloscope.
+
+## A shortwave radio transmitter based on the described sine generator.
+
