@@ -6,3 +6,4 @@ If you have any questions about launching an ARM core in a GOWIN FPGA, studying 
 
 To control the sine generator in the FPGA and generate psk modulation, you can use the built-in ARM core Cortex-m3. To link the processor logic and FPGA logic, you can use the SPI interface. When adding an IP MCU to the design, it is necessary to additionally include an SPI bus:
 
+![5d32ee846b99cf11b69610f70cac2914](https://github.com/user-attachments/assets/d4df8a00-41be-4e6b-a0b1-40bca0cb0f97)
